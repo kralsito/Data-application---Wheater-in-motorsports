@@ -1,4 +1,5 @@
 import requests
+import pandas as pd
 
 CIRCUITOS = {
     "Galvez": (-34.694, -58.459),
@@ -33,3 +34,18 @@ def extraer(fuente: str, inicio: str, fin: str) -> list:
     respuesta = requests.get(config["url"], params=params, timeout=30)
     respuesta.raise_for_status()
     return respuesta.json()
+
+def transformar(respuesta, circuitos: list) -> pd.DataFrame:
+    """Convierte el JSON de Open-Meteo en una tabla: una fila por circuito y por hora."""
+    if isinstance(respuesta, dict):
+        respuesta = [respuesta]
+
+    tablas = []
+    for circuito, datos in zip(circuitos, respuesta):
+        df = pd.DataFrame(datos["hourly"])
+        df["circuito"] = circuito
+        tablas.append(df)
+
+    df = pd.concat(tablas, ignore_index=True)
+    df["time"] = pd.to_datetime(df["time"], utc=True)
+    return df.rename(columns={"time": "fecha_hora"})

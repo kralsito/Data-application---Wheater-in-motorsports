@@ -49,3 +49,11 @@ def transformar(respuesta, circuitos: list) -> pd.DataFrame:
     df = pd.concat(tablas, ignore_index=True)
     df["time"] = pd.to_datetime(df["time"], utc=True)
     return df.rename(columns={"time": "fecha_hora"})
+
+if __name__ == "__main__":
+    inicio, fin = "2026-11-28T00:00", "2026-11-28T05:00"
+    for fuente in FUENTES:
+        datos = extraer(fuente, inicio, fin)
+        df = transformar(datos, list(CIRCUITOS.keys()))
+        print(f"\n=== {fuente}: {len(df)} filas ===")
+        print(df.to_string())

@@ -4,3 +4,9 @@ __pycache__/
 
 # Credenciales
 .env
+
+# Entorno virtual
+.venv/
+
+# Tests
+.pytest_cache/

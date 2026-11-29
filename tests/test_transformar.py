@@ -1,3 +1,5 @@
+from extraer import transformar
+
 RESPUESTA_EJEMPLO = [
     {
         "hourly": {
@@ -12,3 +14,9 @@ RESPUESTA_EJEMPLO = [
         }
     },
 ]
+
+def test_fecha_hora_es_datetime_en_utc():
+    df = transformar(RESPUESTA_EJEMPLO, ["Galvez", "Monza"])
+    assert "fecha_hora" in df.columns
+    assert "time" not in df.columns
+    assert str(df["fecha_hora"].dt.tz) == "UTC"

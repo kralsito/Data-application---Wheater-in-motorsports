@@ -13,5 +13,7 @@ __pycache__/
 
 # airflow
 logs/
+config/airflow.cfg
+
 
 data/

@@ -6,6 +6,8 @@ import pandas as pd
 
 def ventana_para_api(inicio: datetime, fin: datetime) -> tuple[str, str]:
     """Convierte la ventana [inicio, fin) de Airflow en el rango inclusivo que espera Open-Meteo."""
+    if fin <= inicio:
+        raise ValueError(f"Ventana vacía o invertida: inicio={inicio}, fin={fin}")
     ultima_hora = fin - timedelta(hours=1)
     formato = "%Y-%m-%dT%H:%M"
     return inicio.strftime(formato), ultima_hora.strftime(formato)

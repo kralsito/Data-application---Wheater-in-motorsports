@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 
 import pandas as pd
-
+import pytest
 from staging import guardar_parquet, ventana_para_api
 
 
@@ -16,3 +16,8 @@ def test_guardar_dos_veces_no_duplica(tmp_path):
     guardar_parquet(df, tmp_path, "calidad_aire", "2026-12-05")
     ruta = guardar_parquet(df, tmp_path, "calidad_aire", "2026-12-05")
     assert len(pd.read_parquet(ruta)) == 2
+
+def test_ventana_vacia_lanza_error():
+    momento = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    with pytest.raises(ValueError):
+        ventana_para_api(momento, momento)

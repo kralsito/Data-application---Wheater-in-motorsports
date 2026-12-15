@@ -8,6 +8,7 @@ from carga import cargar_ventana, conectar
 from extraer import CIRCUITOS, FUENTES, extraer, transformar
 from staging import guardar_parquet, ventana_para_api
 from airflow.timetables.interval import CronDataIntervalTimetable
+from modelo import transformar_ventana
 
 STAGING_DIR = os.environ.get("STAGING_DIR", "/opt/airflow/data/staging")
 
@@ -48,8 +49,20 @@ def pipeline_clima_aire():
         finally:
             conexion.close()
 
+    @task
+    def transformar_en_dw() -> None:
+        contexto = get_current_context()
+        conexion = conectar()
+        try:
+            transformar_ventana(conexion, contexto["data_interval_start"], contexto["data_interval_end"])
+        finally:
+            conexion.close()
+
+    cargas = []
     for fuente in FUENTES:
         ruta = extraer_a_staging.override(task_id=f"extraer_{fuente}")(fuente)
-        cargar_a_redshift.override(task_id=f"cargar_{fuente}")(fuente, ruta)    
+        cargas.append(cargar_a_redshift.override(task_id=f"cargar_{fuente}")(fuente, ruta))
+
+    cargas >> transformar_en_dw()
 
 pipeline_clima_aire()

@@ -13,3 +13,11 @@ def test_borrado_e_insercion_usan_la_misma_ventana(monkeypatch):
     monkeypatch.setenv("REDSHIFT_SCHEMA", "x")
     assert sql_borrar_silver().count("%s") == 2
     assert sql_insertar_silver().count("%s") == 2
+
+def test_dim_circuito_tiene_una_fila_por_circuito():
+    from extraer import CIRCUITOS
+    from modelo import COLUMNAS_DIM_CIRCUITO, filas_dim_circuito
+
+    valores = filas_dim_circuito()
+    assert len(valores) == len(CIRCUITOS) * len(COLUMNAS_DIM_CIRCUITO)
+    assert valores[:3] == ["Galvez", "Argentina", "América"]

@@ -56,26 +56,81 @@ LEFT JOIN {nombre_tabla("calidad_aire")} AS a
 WHERE c.fecha_hora >= %s AND c.fecha_hora < %s"""
 
 
-# --- Silver: dimensión de circuitos (se reemplaza completa en cada corrida) ---
+# --- Silver: dimensión de circuitos con historial (SCD tipo 2) ---
+
+ATRIBUTOS_SCD2 = ["pais", "continente", "latitud", "longitud"]
+
 
 def sql_crear_dim_circuito() -> str:
     return f"""
 CREATE TABLE IF NOT EXISTS {esquema()}.silver_dim_circuito (
+    circuito_sk BIGINT IDENTITY(1, 1),
     circuito VARCHAR(50) NOT NULL,
     pais VARCHAR(50),
     continente VARCHAR(30),
     latitud FLOAT8,
     longitud FLOAT8,
-    PRIMARY KEY (circuito)
+    valido_desde TIMESTAMP NOT NULL,
+    valido_hasta TIMESTAMP,
+    es_actual BOOLEAN NOT NULL,
+    PRIMARY KEY (circuito_sk)
 )"""
 
 
+def sql_crear_staging_circuito() -> list[str]:
+    return [
+        "DROP TABLE IF EXISTS stg_circuito",
+        """
+CREATE TEMP TABLE stg_circuito (
+    circuito VARCHAR(50),
+    pais VARCHAR(50),
+    continente VARCHAR(30),
+    latitud FLOAT8,
+    longitud FLOAT8
+)""",
+    ]
+
+
 def filas_dim_circuito() -> list:
-    """Valores de la dimensión de circuitos, en una lista plana lista para el INSERT."""
+    """Valores de la configuración de circuitos, en una lista plana lista para el INSERT."""
     valores = []
     for nombre, datos in CIRCUITOS.items():
         valores += [nombre, datos["pais"], datos["continente"], datos["lat"], datos["lon"]]
     return valores
+
+
+def sql_cerrar_versiones_cambiadas() -> str:
+    """Cierra la versión actual de los circuitos cuyos atributos cambiaron en la configuración."""
+    cambios = " OR ".join(f"d.{col} <> s.{col}" for col in ATRIBUTOS_SCD2)
+    return f"""
+UPDATE {esquema()}.silver_dim_circuito AS d
+SET valido_hasta = SYSDATE, es_actual = FALSE
+FROM stg_circuito AS s
+WHERE d.circuito = s.circuito
+  AND d.es_actual
+  AND ({cambios})"""
+
+
+def sql_cerrar_versiones_eliminadas() -> str:
+    """Cierra la versión actual de los circuitos que ya no están en la configuración."""
+    return f"""
+UPDATE {esquema()}.silver_dim_circuito
+SET valido_hasta = SYSDATE, es_actual = FALSE
+WHERE es_actual
+  AND circuito NOT IN (SELECT circuito FROM stg_circuito)"""
+
+
+def sql_insertar_versiones_nuevas() -> str:
+    """Inserta una versión actual para los circuitos nuevos y para los que acaban de cambiar."""
+    return f"""
+INSERT INTO {esquema()}.silver_dim_circuito
+    (circuito, pais, continente, latitud, longitud, valido_desde, valido_hasta, es_actual)
+SELECT s.circuito, s.pais, s.continente, s.latitud, s.longitud, SYSDATE, NULL, TRUE
+FROM stg_circuito AS s
+LEFT JOIN {esquema()}.silver_dim_circuito AS d
+    ON d.circuito = s.circuito
+   AND d.es_actual
+WHERE d.circuito IS NULL"""
 
 
 # --- Silver: dimensión de tiempo (una fila por hora) ---
@@ -131,7 +186,7 @@ SELECT m.circuito,
        ROUND(AVG(m.pm2_5), 1) AS pm2_5_promedio,
        MAX(m.us_aqi) AS us_aqi_maximo
 FROM {esquema()}.silver_mediciones_horarias AS m
-JOIN {esquema()}.silver_dim_circuito AS c ON c.circuito = m.circuito
+JOIN {esquema()}.silver_dim_circuito AS c ON c.circuito = m.circuito AND c.es_actual
 JOIN {esquema()}.silver_dim_tiempo AS t ON t.fecha_hora = m.fecha_hora
 GROUP BY m.circuito, c.pais, c.continente, t.fecha""",
     ]
@@ -140,7 +195,6 @@ GROUP BY m.circuito, c.pais, c.continente, t.fecha""",
 def transformar_ventana(conexion, inicio: datetime, fin: datetime) -> None:
     """Reconstruye las tablas silver para la ventana [inicio, fin) y la vista gold, en una sola transacción."""
     ventana = (a_utc_sin_zona(inicio), a_utc_sin_zona(fin))
-    tabla_dim_circuito = f"{esquema()}.silver_dim_circuito"
     cursor = conexion.cursor()
     try:
         cursor.execute(sql_crear_silver())
@@ -148,11 +202,15 @@ def transformar_ventana(conexion, inicio: datetime, fin: datetime) -> None:
         cursor.execute(sql_insertar_silver(), ventana)
 
         cursor.execute(sql_crear_dim_circuito())
-        cursor.execute(f"DELETE FROM {tabla_dim_circuito}")
+        for sentencia in sql_crear_staging_circuito():
+            cursor.execute(sentencia)
         cursor.execute(
-            sql_insertar(tabla_dim_circuito, COLUMNAS_DIM_CIRCUITO, len(CIRCUITOS)),
+            sql_insertar("stg_circuito", COLUMNAS_DIM_CIRCUITO, len(CIRCUITOS)),
             filas_dim_circuito(),
         )
+        cursor.execute(sql_cerrar_versiones_cambiadas())
+        cursor.execute(sql_cerrar_versiones_eliminadas())
+        cursor.execute(sql_insertar_versiones_nuevas())
 
         cursor.execute(sql_crear_dim_tiempo())
         cursor.execute(sql_borrar_dim_tiempo(), ventana)

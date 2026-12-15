@@ -2,11 +2,11 @@ import requests
 import pandas as pd
 
 CIRCUITOS = {
-    "Galvez": (-34.694, -58.459),
-    "Interlagos": (-23.701, -46.697),
-    "Monza": (45.620, 9.281),
-    "Spa": (50.437, 5.971),
-    "Suzuka": (34.843, 136.541),
+    "Galvez": {"lat": -34.694, "lon": -58.459, "pais": "Argentina", "continente": "América"},
+    "Interlagos": {"lat": -23.701, "lon": -46.697, "pais": "Brasil", "continente": "América"},
+    "Monza": {"lat": 45.620, "lon": 9.281, "pais": "Italia", "continente": "Europa"},
+    "Spa": {"lat": 50.437, "lon": 5.971, "pais": "Bélgica", "continente": "Europa"},
+    "Suzuka": {"lat": 34.843, "lon": 136.541, "pais": "Japón", "continente": "Asia"},
 }
 
 FUENTES = {
@@ -24,8 +24,8 @@ def extraer(fuente: str, inicio: str, fin: str) -> list:
     """Pide a una fuente de Open-Meteo los datos horarios de todos los circuitos entre inicio y fin."""
     config = FUENTES[fuente]
     params = {
-        "latitude": ",".join(str(lat) for lat, _ in CIRCUITOS.values()),
-        "longitude": ",".join(str(lon) for _, lon in CIRCUITOS.values()),
+        "latitude": ",".join(str(c["lat"]) for c in CIRCUITOS.values()),
+        "longitude": ",".join(str(c["lon"]) for c in CIRCUITOS.values()),
         "hourly": ",".join(config["variables"]),
         "start_hour": inicio,
         "end_hour": fin,

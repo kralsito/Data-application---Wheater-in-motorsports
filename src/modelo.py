@@ -1,13 +1,18 @@
 import os
 from datetime import datetime
 
-from carga import a_utc_sin_zona, nombre_tabla
+from carga import a_utc_sin_zona, nombre_tabla, sql_insertar
+from extraer import CIRCUITOS
+
+COLUMNAS_DIM_CIRCUITO = ["circuito", "pais", "continente", "latitud", "longitud"]
 
 
 def esquema() -> str:
     """Schema de Redshift entre comillas, porque puede empezar con un número."""
     return f'"{os.environ["REDSHIFT_SCHEMA"]}"'
 
+
+# --- Silver: tabla de hechos (una fila por circuito y por hora) ---
 
 def sql_crear_silver() -> str:
     return f"""
@@ -51,29 +56,110 @@ LEFT JOIN {nombre_tabla("calidad_aire")} AS a
 WHERE c.fecha_hora >= %s AND c.fecha_hora < %s"""
 
 
-def sql_crear_gold_diario() -> str:
+# --- Silver: dimensión de circuitos (se reemplaza completa en cada corrida) ---
+
+def sql_crear_dim_circuito() -> str:
     return f"""
-CREATE OR REPLACE VIEW {esquema()}.gold_resumen_diario AS
-SELECT circuito,
-       TRUNC(fecha_hora) AS fecha,
-       ROUND(AVG(temperatura_c), 1) AS temperatura_promedio_c,
-       ROUND(SUM(precipitacion_mm), 1) AS precipitacion_total_mm,
-       ROUND(AVG(viento_kmh), 1) AS viento_promedio_kmh,
-       ROUND(AVG(pm2_5), 1) AS pm2_5_promedio,
-       MAX(us_aqi) AS us_aqi_maximo
+CREATE TABLE IF NOT EXISTS {esquema()}.silver_dim_circuito (
+    circuito VARCHAR(50) NOT NULL,
+    pais VARCHAR(50),
+    continente VARCHAR(30),
+    latitud FLOAT8,
+    longitud FLOAT8,
+    PRIMARY KEY (circuito)
+)"""
+
+
+def filas_dim_circuito() -> list:
+    """Valores de la dimensión de circuitos, en una lista plana lista para el INSERT."""
+    valores = []
+    for nombre, datos in CIRCUITOS.items():
+        valores += [nombre, datos["pais"], datos["continente"], datos["lat"], datos["lon"]]
+    return valores
+
+
+# --- Silver: dimensión de tiempo (una fila por hora) ---
+
+def sql_crear_dim_tiempo() -> str:
+    return f"""
+CREATE TABLE IF NOT EXISTS {esquema()}.silver_dim_tiempo (
+    fecha_hora TIMESTAMP NOT NULL,
+    fecha DATE,
+    hora SMALLINT,
+    dia_semana SMALLINT,
+    es_fin_de_semana BOOLEAN,
+    mes SMALLINT,
+    anio SMALLINT,
+    PRIMARY KEY (fecha_hora)
+)"""
+
+
+def sql_borrar_dim_tiempo() -> str:
+    return f"""
+DELETE FROM {esquema()}.silver_dim_tiempo
+WHERE fecha_hora >= %s AND fecha_hora < %s"""
+
+
+def sql_insertar_dim_tiempo() -> str:
+    return f"""
+INSERT INTO {esquema()}.silver_dim_tiempo
+SELECT DISTINCT fecha_hora,
+       TRUNC(fecha_hora),
+       EXTRACT(HOUR FROM fecha_hora),
+       DATE_PART(dow, fecha_hora),
+       DATE_PART(dow, fecha_hora) IN (0, 6),
+       EXTRACT(MONTH FROM fecha_hora),
+       EXTRACT(YEAR FROM fecha_hora)
 FROM {esquema()}.silver_mediciones_horarias
-GROUP BY circuito, TRUNC(fecha_hora)"""
+WHERE fecha_hora >= %s AND fecha_hora < %s"""
+
+
+# --- Gold: vista de consumo ---
+
+def sql_crear_gold_diario() -> list[str]:
+    return [
+        f"DROP VIEW IF EXISTS {esquema()}.gold_resumen_diario",
+        f"""
+CREATE VIEW {esquema()}.gold_resumen_diario AS
+SELECT m.circuito,
+       c.pais,
+       c.continente,
+       t.fecha,
+       ROUND(AVG(m.temperatura_c), 1) AS temperatura_promedio_c,
+       ROUND(SUM(m.precipitacion_mm), 1) AS precipitacion_total_mm,
+       ROUND(AVG(m.viento_kmh), 1) AS viento_promedio_kmh,
+       ROUND(AVG(m.pm2_5), 1) AS pm2_5_promedio,
+       MAX(m.us_aqi) AS us_aqi_maximo
+FROM {esquema()}.silver_mediciones_horarias AS m
+JOIN {esquema()}.silver_dim_circuito AS c ON c.circuito = m.circuito
+JOIN {esquema()}.silver_dim_tiempo AS t ON t.fecha_hora = m.fecha_hora
+GROUP BY m.circuito, c.pais, c.continente, t.fecha""",
+    ]
 
 
 def transformar_ventana(conexion, inicio: datetime, fin: datetime) -> None:
-    """Reconstruye la capa silver para la ventana [inicio, fin) y actualiza la vista gold."""
+    """Reconstruye las tablas silver para la ventana [inicio, fin) y la vista gold, en una sola transacción."""
     ventana = (a_utc_sin_zona(inicio), a_utc_sin_zona(fin))
+    tabla_dim_circuito = f"{esquema()}.silver_dim_circuito"
     cursor = conexion.cursor()
     try:
         cursor.execute(sql_crear_silver())
         cursor.execute(sql_borrar_silver(), ventana)
         cursor.execute(sql_insertar_silver(), ventana)
-        cursor.execute(sql_crear_gold_diario())
+
+        cursor.execute(sql_crear_dim_circuito())
+        cursor.execute(f"DELETE FROM {tabla_dim_circuito}")
+        cursor.execute(
+            sql_insertar(tabla_dim_circuito, COLUMNAS_DIM_CIRCUITO, len(CIRCUITOS)),
+            filas_dim_circuito(),
+        )
+
+        cursor.execute(sql_crear_dim_tiempo())
+        cursor.execute(sql_borrar_dim_tiempo(), ventana)
+        cursor.execute(sql_insertar_dim_tiempo(), ventana)
+
+        for sentencia in sql_crear_gold_diario():
+            cursor.execute(sentencia)
         conexion.commit()
     except Exception:
         conexion.rollback()

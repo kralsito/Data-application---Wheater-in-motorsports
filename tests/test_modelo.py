@@ -1,0 +1,15 @@
+from modelo import sql_borrar_silver, sql_insertar_silver
+
+
+def test_silver_lee_de_bronze_y_usa_schema_entre_comillas(monkeypatch):
+    monkeypatch.setenv("REDSHIFT_SCHEMA", "2026_mi_schema")
+    sql = sql_insertar_silver()
+    assert '"2026_mi_schema".silver_mediciones_horarias' in sql
+    assert '"2026_mi_schema".bronze_clima' in sql
+    assert '"2026_mi_schema".bronze_calidad_aire' in sql
+
+
+def test_borrado_e_insercion_usan_la_misma_ventana(monkeypatch):
+    monkeypatch.setenv("REDSHIFT_SCHEMA", "x")
+    assert sql_borrar_silver().count("%s") == 2
+    assert sql_insertar_silver().count("%s") == 2

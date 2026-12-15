@@ -2,7 +2,7 @@ import requests
 import pandas as pd
 
 CIRCUITOS = {
-    "Galvez": {"lat": -34.694, "lon": -58.459, "pais": "Argentina", "continente": "América"},
+    "Galvez": {"lat": -34.695, "lon": -58.459, "pais": "Argentina", "continente": "América"},
     "Interlagos": {"lat": -23.701, "lon": -46.697, "pais": "Brasil", "continente": "América"},
     "Monza": {"lat": 45.620, "lon": 9.281, "pais": "Italia", "continente": "Europa"},
     "Spa": {"lat": 50.437, "lon": 5.971, "pais": "Bélgica", "continente": "Europa"},

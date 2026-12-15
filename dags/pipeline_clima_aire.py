@@ -1,9 +1,10 @@
 import os
 from datetime import timedelta
+import pandas as pd
 
 import pendulum
 from airflow.sdk import dag, get_current_context, task
-
+from carga import cargar_ventana, conectar
 from extraer import CIRCUITOS, FUENTES, extraer, transformar
 from staging import guardar_parquet, ventana_para_api
 from airflow.timetables.interval import CronDataIntervalTimetable
@@ -19,7 +20,7 @@ STAGING_DIR = os.environ.get("STAGING_DIR", "/opt/airflow/data/staging")
     tags=["open-meteo"],
 )
 def pipeline_clima_aire():
-    """Extrae clima y calidad del aire de los circuitos y los guarda en staging, una ventana diaria por corrida."""
+    """Extrae clima y calidad del aire de los circuitos, los guarda en staging y los carga en Redshift."""
 
     @task
     def extraer_a_staging(fuente: str) -> str:
@@ -34,8 +35,21 @@ def pipeline_clima_aire():
         ruta = guardar_parquet(df, STAGING_DIR, fuente, inicio.strftime("%Y-%m-%d"))
         return str(ruta)
 
-    for fuente in FUENTES:
-        extraer_a_staging.override(task_id=f"extraer_{fuente}")(fuente)
+    @task
+    def cargar_a_redshift(fuente: str, ruta: str) -> int:
+        contexto = get_current_context()
+        inicio = contexto["data_interval_start"]
+        fin = contexto["data_interval_end"]
 
+        df = pd.read_parquet(ruta)
+        conexion = conectar()
+        try:
+            return cargar_ventana(conexion, fuente, df, inicio, fin)
+        finally:
+            conexion.close()
+
+    for fuente in FUENTES:
+        ruta = extraer_a_staging.override(task_id=f"extraer_{fuente}")(fuente)
+        cargar_a_redshift.override(task_id=f"cargar_{fuente}")(fuente, ruta)    
 
 pipeline_clima_aire()

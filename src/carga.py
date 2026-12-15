@@ -5,10 +5,9 @@ import pandas as pd
 
 from extraer import FUENTES
 
-
 def nombre_tabla(fuente: str) -> str:
-    """Devuelve el nombre completo de la tabla raw de una fuente, con su schema."""
-    return f"{os.environ['REDSHIFT_SCHEMA']}.raw_{fuente}"
+    """Devuelve el nombre completo de la tabla raw de una fuente, con su schema entre comillas."""
+    return f'"{os.environ["REDSHIFT_SCHEMA"]}".raw_{fuente}'
 
 
 def columnas(fuente: str) -> list[str]:
@@ -81,3 +80,4 @@ def cargar_ventana(conexion, fuente: str, df: pd.DataFrame, inicio: datetime, fi
     finally:
         cursor.close()
     return len(df)
+

@@ -6,8 +6,8 @@ import pandas as pd
 from extraer import FUENTES
 
 def nombre_tabla(fuente: str) -> str:
-    """Devuelve el nombre completo de la tabla raw de una fuente, con su schema entre comillas."""
-    return f'"{os.environ["REDSHIFT_SCHEMA"]}".raw_{fuente}'
+    """Devuelve el nombre completo de la tabla bronze de una fuente, con su schema entre comillas."""
+    return f'"{os.environ["REDSHIFT_SCHEMA"]}".bronze_{fuente}'
 
 
 def columnas(fuente: str) -> list[str]:

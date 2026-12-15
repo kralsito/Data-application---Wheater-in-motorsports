@@ -31,4 +31,4 @@ def test_a_utc_sin_zona_convierte_desde_otra_zona():
 
 def test_nombre_tabla_pone_comillas_al_schema(monkeypatch):
     monkeypatch.setenv("REDSHIFT_SCHEMA", "2026_mi_schema")
-    assert nombre_tabla("clima") == '"2026_mi_schema".raw_clima'    
+    assert nombre_tabla("clima") == '"2026_mi_schema".bronze_clima'

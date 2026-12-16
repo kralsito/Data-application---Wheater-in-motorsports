@@ -1,14 +1,16 @@
 import os
 from datetime import timedelta
-import pandas as pd
 
+import pandas as pd
 import pendulum
 from airflow.sdk import dag, get_current_context, task
+from airflow.timetables.interval import CronDataIntervalTimetable
+
+from calidad import validar
 from carga import cargar_ventana, conectar
 from extraer import CIRCUITOS, FUENTES, extraer, transformar
-from staging import guardar_parquet, ventana_para_api
-from airflow.timetables.interval import CronDataIntervalTimetable
 from modelo import transformar_ventana
+from staging import guardar_parquet, ventana_para_api
 
 STAGING_DIR = os.environ.get("STAGING_DIR", "/opt/airflow/data/staging")
 
@@ -21,7 +23,7 @@ STAGING_DIR = os.environ.get("STAGING_DIR", "/opt/airflow/data/staging")
     tags=["open-meteo"],
 )
 def pipeline_clima_aire():
-    """Extrae clima y calidad del aire de los circuitos, los guarda en staging y los carga en Redshift."""
+    """Extrae clima y calidad del aire de los circuitos, los valida, los carga en Redshift y arma las capas silver y gold."""
 
     @task
     def extraer_a_staging(fuente: str) -> str:
@@ -35,6 +37,13 @@ def pipeline_clima_aire():
 
         ruta = guardar_parquet(df, STAGING_DIR, fuente, inicio.strftime("%Y-%m-%d"))
         return str(ruta)
+
+    @task(retries=0)
+    def validar_staging(fuente: str, ruta: str) -> str:
+        contexto = get_current_context()
+        df = pd.read_parquet(ruta)
+        validar(df, fuente, contexto["data_interval_start"], contexto["data_interval_end"])
+        return ruta
 
     @task
     def cargar_a_redshift(fuente: str, ruta: str) -> int:
@@ -61,8 +70,10 @@ def pipeline_clima_aire():
     cargas = []
     for fuente in FUENTES:
         ruta = extraer_a_staging.override(task_id=f"extraer_{fuente}")(fuente)
-        cargas.append(cargar_a_redshift.override(task_id=f"cargar_{fuente}")(fuente, ruta))
+        ruta_validada = validar_staging.override(task_id=f"validar_{fuente}")(fuente, ruta)
+        cargas.append(cargar_a_redshift.override(task_id=f"cargar_{fuente}")(fuente, ruta_validada))
 
     cargas >> transformar_en_dw()
+
 
 pipeline_clima_aire()
